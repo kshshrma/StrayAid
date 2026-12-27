@@ -14,6 +14,7 @@ export interface ClaimedRescueItem {
 export async function getMyAcceptedRescues(): Promise<{
   rescues: ClaimedRescueItem[];
   livesSavedCount: number;
+  acceptedCount: number;
   activeCount: number;
 }> {
   const {
@@ -22,7 +23,7 @@ export async function getMyAcceptedRescues(): Promise<{
   } = await supabase.auth.getSession();
 
   if (sessionError || !session?.user) {
-    return { rescues: [], livesSavedCount: 0, activeCount: 0 };
+    return { rescues: [], livesSavedCount: 0, acceptedCount: 0, activeCount: 0 };
   }
 
   // 1. Try backend API first
@@ -40,6 +41,7 @@ export async function getMyAcceptedRescues(): Promise<{
         return {
           rescues: result.rescues,
           livesSavedCount: result.livesSavedCount || 0,
+          acceptedCount: result.acceptedCount ?? result.rescues.length,
           activeCount: result.activeCount || 0,
         };
       }
@@ -57,7 +59,7 @@ export async function getMyAcceptedRescues(): Promise<{
       .maybeSingle();
 
     if (!guardian) {
-      return { rescues: [], livesSavedCount: 0, activeCount: 0 };
+      return { rescues: [], livesSavedCount: 0, acceptedCount: 0, activeCount: 0 };
     }
 
     // 1. Query reports directly assigned to this guardian
@@ -67,12 +69,25 @@ export async function getMyAcceptedRescues(): Promise<{
       .eq("assigned_guardian_id", guardian.id)
       .in("status", ["accepted", "enroute", "rescued", "completed", "Accepted", "Enroute", "Rescued", "Completed"]);
 
-    // 2. Query assignments for this guardian
+    // 2. Query assignments for this guardian (including cancelled/rejected for history filter)
     const { data: assignments } = await supabase
       .from("rescue_assignments")
       .select("id, report_id, status, distance_km, created_at, updated_at, responded_at")
       .eq("guardian_id", guardian.id)
-      .in("status", ["accepted", "enroute", "rescued", "completed", "Accepted", "Enroute", "Rescued", "Completed"])
+      .in("status", [
+        "accepted",
+        "enroute",
+        "rescued",
+        "completed",
+        "cancelled",
+        "rejected",
+        "Accepted",
+        "Enroute",
+        "Rescued",
+        "Completed",
+        "Cancelled",
+        "Rejected",
+      ])
       .order("updated_at", { ascending: false });
 
     const reportMap = new Map<string, any>();
@@ -97,7 +112,7 @@ export async function getMyAcceptedRescues(): Promise<{
 
     const allReportIds = Array.from(reportMap.keys());
     if (allReportIds.length === 0) {
-      return { rescues: [], livesSavedCount: 0, activeCount: 0 };
+      return { rescues: [], livesSavedCount: 0, acceptedCount: 0, activeCount: 0 };
     }
 
     const combined: ClaimedRescueItem[] = allReportIds.map((repId) => {
@@ -121,16 +136,25 @@ export async function getMyAcceptedRescues(): Promise<{
     });
 
     const activeCount = combined.filter((c) =>
-      ["accepted", "enroute", "rescued"].includes(c.assignmentStatus)
+      ["accepted", "enroute", "rescued", "in_progress", "animal_secured", "medical_care", "foster_recovery"].includes(c.assignmentStatus)
+    ).length;
+
+    const completedCount = combined.filter((c) =>
+      ["completed", "resolved"].includes(c.assignmentStatus)
+    ).length;
+
+    const acceptedCount = combined.filter((c) =>
+      !["cancelled", "rejected", "failed", "expired"].includes(c.assignmentStatus)
     ).length;
 
     return {
       rescues: combined,
-      livesSavedCount: combined.length,
+      livesSavedCount: completedCount,
+      acceptedCount,
       activeCount,
     };
   } catch (err) {
     console.error("[MyAcceptedRescues] Fallback failed:", err);
-    return { rescues: [], livesSavedCount: 0, activeCount: 0 };
+    return { rescues: [], livesSavedCount: 0, acceptedCount: 0, activeCount: 0 };
   }
 }

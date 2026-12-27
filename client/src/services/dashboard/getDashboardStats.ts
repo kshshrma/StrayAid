@@ -6,6 +6,7 @@ export interface DashboardStats {
   nearbyReports: number;
   guardiansOnline: number;
   animalsHelped: number;
+  rescuesAccepted: number;
   totalReports: number;
   isGuardian: boolean;
   guardianLevel: string;
@@ -33,6 +34,7 @@ export async function getDashboardStats(
 
   // Check if current user is an authenticated Guardian
   let personalLivesSaved: number | null = null;
+  let personalRescuesAccepted: number | null = null;
   let isGuardian = false;
   let guardianLevel = "Guardian";
 
@@ -54,22 +56,28 @@ export async function getDashboardStats(
         // Query both reports assigned to this guardian AND rescue assignments
         const { data: assignedReports } = await supabase
           .from("reports")
-          .select("id")
+          .select("id, status")
           .eq("assigned_guardian_id", guardian.id)
           .in("status", ["accepted", "enroute", "rescued", "completed", "Accepted", "Enroute", "Rescued", "Completed"]);
 
         const { data: assignments } = await supabase
           .from("rescue_assignments")
-          .select("report_id")
+          .select("report_id, status")
           .eq("guardian_id", guardian.id)
           .in("status", ["accepted", "enroute", "rescued", "completed", "Accepted", "Enroute", "Rescued", "Completed"]);
 
-        const distinctReports = new Set([
+        const acceptedSet = new Set([
           ...(assignedReports || []).map((r) => r.id),
           ...(assignments || []).map((a) => a.report_id),
         ].filter(Boolean));
 
-        personalLivesSaved = distinctReports.size;
+        const completedSet = new Set([
+          ...(assignedReports || []).filter((r) => ["completed", "resolved"].includes((r.status || "").toLowerCase())).map((r) => r.id),
+          ...(assignments || []).filter((a) => ["completed", "resolved"].includes((a.status || "").toLowerCase())).map((a) => a.report_id),
+        ].filter(Boolean));
+
+        personalRescuesAccepted = acceptedSet.size;
+        personalLivesSaved = completedSet.size;
 
         if (personalLivesSaved >= 20) guardianLevel = "Master Guardian";
         else if (personalLivesSaved >= 10) guardianLevel = "Senior Guardian";
@@ -128,23 +136,32 @@ export async function getDashboardStats(
   }).length;
 
   // Lives Saved calculation:
-  // If authenticated Guardian: strictly their personal accepted & saved rescues.
-  // If general citizen/guest: community accepted & completed rescues.
+  // Strictly confirmed completed rescues (NOT merely accepted rescues).
   const communityCompletedCount = reports.filter((r) => {
     const s = (r.status || "").toLowerCase();
-    return s === "accepted" || s === "enroute" || s === "rescued" || s === "completed";
+    return s === "completed" || s === "resolved";
+  }).length;
+
+  const communityAcceptedCount = reports.filter((r) => {
+    const s = (r.status || "").toLowerCase();
+    return s === "accepted" || s === "enroute" || s === "rescued" || s === "completed" || s === "resolved";
   }).length;
 
   const animalsHelped = isGuardian && personalLivesSaved !== null
     ? personalLivesSaved
     : communityCompletedCount;
 
+  const rescuesAccepted = isGuardian && personalRescuesAccepted !== null
+    ? personalRescuesAccepted
+    : communityAcceptedCount;
+
   return {
     activeRescues,
     nearbyReports,
     guardiansOnline: guardiansCount || 0,
     animalsHelped,
-    totalReports: reports.length,
+    rescuesAccepted,
+    totalReports: reports.filter((r) => (r.status || "").toLowerCase() === "pending").length,
     isGuardian,
     guardianLevel,
   };

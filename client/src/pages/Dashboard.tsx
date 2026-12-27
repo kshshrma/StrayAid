@@ -11,6 +11,7 @@ import FloatingReportButton from "../components/navigation/FloatingReportButton"
 
 import { dashboardStats } from "../data/dashboardData";
 import { getDashboardStats } from "../services/dashboard/getDashboardStats";
+import { getSocket } from "../services/socket";
 import { supabase } from "../lib/supabase";
 
 export default function Dashboard() {
@@ -21,6 +22,7 @@ export default function Dashboard() {
     nearbyReports: 0,
     guardiansOnline: 0,
     animalsHelped: 0,
+    rescuesAccepted: 0,
     totalReports: 0,
     isGuardian: false,
     guardianLevel: "Street Guardian",
@@ -82,10 +84,19 @@ export default function Dashboard() {
       })
       .subscribe();
 
+    const socket = getSocket();
+    const handleSocketUpdate = () => {
+      loadDashboardStats();
+    };
+    socket.on("report_accepted", handleSocketUpdate);
+    socket.on("report_status_updated", handleSocketUpdate);
+
     return () => {
       reportsChannel.unsubscribe();
       guardiansChannel.unsubscribe();
       assignmentsChannel.unsubscribe();
+      socket.off("report_accepted", handleSocketUpdate);
+      socket.off("report_status_updated", handleSocketUpdate);
     };
   }, []);
 
@@ -109,6 +120,7 @@ export default function Dashboard() {
 
           <HeroCard
             animalsHelped={stats.animalsHelped}
+            rescuesAccepted={stats.rescuesAccepted}
             isGuardian={stats.isGuardian}
             guardianLevel={stats.guardianLevel}
             onLivesSavedClick={() => navigate("/rescues/saved")}

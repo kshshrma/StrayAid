@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 
 interface HeroCardProps {
   animalsHelped: number;
+  rescuesAccepted?: number;
   onLivesSavedClick?: () => void;
   isGuardian?: boolean;
   guardianLevel?: string;
@@ -10,6 +11,7 @@ interface HeroCardProps {
 
 export default function HeroCard({
   animalsHelped,
+  rescuesAccepted = 0,
   onLivesSavedClick,
   isGuardian,
   guardianLevel,
@@ -62,6 +64,9 @@ export default function HeroCard({
             </h3>
             <p className="text-xs font-semibold text-emerald-100/90 mt-0.5">
               {isGuardian ? "My Lives Saved" : "Lives Saved"}
+            </p>
+            <p className="text-[10px] font-bold text-emerald-200/90 mt-1">
+              {rescuesAccepted} Rescues Accepted
             </p>
           </div>
 
