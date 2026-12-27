@@ -4,7 +4,6 @@ import Card from "../../components/ui/Card";
 import { getReports } from "../../services/report/getReports";
 import { subscribeReports } from "../../services/report/subscribeReports";
 import { getMyAcceptedRescues } from "../../services/rescue/getMyAcceptedRescues";
-import { updateAssignment } from "../../services/rescue/updateAssignment";
 import { supabase } from "../../lib/supabase";
 import {
   MapPin,
@@ -14,7 +13,6 @@ import {
   Clock,
   AlertCircle,
   X,
-  Compass,
   CheckCircle2,
 } from "lucide-react";
 
@@ -34,16 +32,12 @@ interface Report {
   assigned_guardian_id?: string | null;
 }
 
-type RescueFilter = "all" | "accepted" | "in_progress" | "completed" | "cancelled";
-
 export default function LivesSaved() {
   const [reports, setReports] = useState<Report[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [guardianId, setGuardianId] = useState<string | null>(null);
   const [stats, setStats] = useState({ livesSaved: 0, accepted: 0, active: 0 });
-  const [activeFilter, setActiveFilter] = useState<RescueFilter>("all");
-  const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
 
@@ -198,37 +192,9 @@ export default function LivesSaved() {
     };
   }, []);
 
-  async function handleStatusTransition(report: Report, nextStatus: "enroute" | "rescued" | "completed" | "cancelled") {
-    if (!report.assignmentId || report.assignmentId.startsWith("rep-")) {
-      alert("Open full rescue details to update this rescue.");
-      return;
-    }
-
-    if (nextStatus === "cancelled" && !window.confirm("Cancel this rescue assignment? It will be returned to pending for another responder.")) {
-      return;
-    }
-
-    try {
-      setUpdatingId(report.id);
-      await updateAssignment(report.assignmentId, { status: nextStatus });
-      await loadAcceptedReports();
-    } catch (err: any) {
-      alert(err?.message || "Failed to update rescue status");
-    } finally {
-      setUpdatingId(null);
-    }
-  }
-
   const filteredReports = reports.filter((r) => {
     const s = (r.status || "").toLowerCase();
-    if (activeFilter === "all") return true;
-    if (activeFilter === "accepted") return s === "accepted";
-    if (activeFilter === "in_progress") {
-      return ["enroute", "rescued", "in_progress", "animal_secured", "medical_care", "foster_recovery"].includes(s);
-    }
-    if (activeFilter === "completed") return s === "completed" || s === "resolved";
-    if (activeFilter === "cancelled") return ["cancelled", "rejected", "failed", "expired"].includes(s);
-    return true;
+    return s === "accepted" || s === "enroute" || s === "rescued" || s === "completed" || s === "resolved";
   });
 
   function handleCopyCoords(report: Report) {
@@ -351,20 +317,6 @@ export default function LivesSaved() {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200/80 px-3.5 py-1.5 rounded-2xl shadow-sm shrink-0">
-              <span className="text-xl font-black text-emerald-700">
-                {stats.livesSaved}
-              </span>
-              <div className="text-left leading-tight">
-                <p className="text-[12px] font-bold text-emerald-900">
-                  Lives Saved
-                </p>
-                <p className="text-[9px] text-emerald-600 font-medium">
-                  Confirmed Completed
-                </p>
-              </div>
-            </div>
-
             <div className="flex items-center gap-2 bg-blue-50 border border-blue-200/80 px-3.5 py-1.5 rounded-2xl shadow-sm shrink-0">
               <span className="text-xl font-black text-blue-700">
                 {stats.accepted}
@@ -381,28 +333,11 @@ export default function LivesSaved() {
           </div>
         </div>
 
-        {/* Status Filter Tabs */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
-          {[
-            { id: "all", label: "All" },
-            { id: "accepted", label: "Accepted" },
-            { id: "in_progress", label: "Rescue in Progress" },
-            { id: "completed", label: "Completed" },
-            { id: "cancelled", label: "Unsuccessful / Cancelled" },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveFilter(tab.id as RescueFilter)}
-              className={`px-3.5 py-1.5 rounded-2xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer active:scale-95 ${
-                activeFilter === tab.id
-                  ? "glass-button-primary shadow-sm"
-                  : "glass-button-secondary text-slate-600"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        {/* Accepted Filter Pill */}
+        <div className="flex items-center gap-2 pb-1">
+          <span className="px-4 py-1.5 rounded-2xl text-xs font-bold glass-button-primary shadow-sm">
+            Accepted
+          </span>
         </div>
 
         {/* Loading State */}
@@ -621,66 +556,15 @@ export default function LivesSaved() {
                       Report ID: {report.id}
                     </p>
 
-                    {/* Interactive Action Buttons */}
-                    <div className="pt-1 flex flex-col gap-2">
-                      {isMine && report.assignmentId && !report.assignmentId.startsWith("rep-") && !["completed", "resolved", "cancelled", "rejected"].includes((report.status || "").toLowerCase()) && (
-                        <div className="flex flex-wrap gap-2">
-                          {(report.status || "").toLowerCase() === "accepted" && (
-                            <button
-                              type="button"
-                              disabled={updatingId === report.id}
-                              onClick={() => handleStatusTransition(report, "enroute")}
-                              className="flex-1 py-2 px-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
-                            >
-                              🚑 Start Rescue (En Route)
-                            </button>
-                          )}
-                          {["accepted", "enroute"].includes((report.status || "").toLowerCase()) && (
-                            <button
-                              type="button"
-                              disabled={updatingId === report.id}
-                              onClick={() => handleStatusTransition(report, "rescued")}
-                              className="flex-1 py-2 px-3 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
-                            >
-                              🐾 Animal Secured
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={updatingId === report.id}
-                            onClick={() => handleStatusTransition(report, "completed")}
-                            className="flex-1 py-2 px-3 rounded-2xl glass-button-primary text-xs font-bold transition cursor-pointer disabled:opacity-50"
-                          >
-                            ✅ Confirm Life Saved
-                          </button>
-                          <button
-                            type="button"
-                            disabled={updatingId === report.id}
-                            onClick={() => handleStatusTransition(report, "cancelled")}
-                            className="py-2 px-3 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition cursor-pointer disabled:opacity-50"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      )}
-
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <Link
-                          to={`/reports/${report.id}`}
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 py-3 px-4 glass-button-primary font-bold rounded-2xl text-xs transition shadow-md shadow-emerald-700/20 active:scale-95"
-                        >
-                          <span>Open Full Rescue Details</span>
-                          <ExternalLink size={13} />
-                        </Link>
-
-                        <Link
-                          to={`/map?lat=${report.latitude}&lng=${report.longitude}`}
-                          className="sm:w-auto inline-flex items-center justify-center gap-1.5 py-2.5 px-4 glass-button-secondary text-emerald-800 border border-emerald-500/25 font-bold rounded-2xl text-xs transition active:scale-95 shadow-xs"
-                        >
-                          <Compass size={14} className="text-emerald-600" />
-                          <span>View on Live Map</span>
-                        </Link>
-                      </div>
+                    {/* Interactive Action Button */}
+                    <div className="pt-1">
+                      <Link
+                        to={`/reports/${report.id}`}
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-3 px-4 glass-button-primary font-bold rounded-2xl text-xs transition shadow-md shadow-emerald-700/20 active:scale-95"
+                      >
+                        <span>Open Full Rescue Details</span>
+                        <ExternalLink size={13} />
+                      </Link>
                     </div>
                   </div>
                 </div>
