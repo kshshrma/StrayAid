@@ -40,21 +40,13 @@ export async function getImmediateRescues(
       });
     }
 
-    // Filter: active reports where priority === "Emergency" OR severity === "Critical"
+    // Filter: ONLY genuinely pending & unclaimed reports where priority === "Emergency" OR severity === "Critical"
     const activeImmediate = (reports || []).filter((r: any) => {
       const status = (r.status || "").toLowerCase();
       const severity = (r.severity || "").toLowerCase();
       const priority = (r.priority || "").toLowerCase();
 
-      const isPending = status === "pending";
-      const isAccepted = status === "accepted" || status === "enroute" || status === "rescued";
-
-      // If accepted: only visible to the specific user who accepted the report
-      if (isAccepted) {
-        if (!userGuardianId || r.assigned_guardian_id !== userGuardianId) {
-          return false;
-        }
-      } else if (!isPending) {
+      if (status !== "pending" || r.assigned_guardian_id) {
         return false;
       }
 
@@ -190,19 +182,11 @@ export async function getNearbyReports(
       });
     }
 
-    // 3. Filter reports within radius
+    // 3. Filter ONLY genuinely pending & unclaimed reports within radius
     const activeNearby = (reports || [])
       .filter((r: any) => {
         const status = (r.status || "").toLowerCase();
-        const isPending = status === "pending";
-        const isAccepted = status === "accepted" || status === "enroute" || status === "rescued";
-
-        // If accepted: only visible to the user who accepted it
-        if (isAccepted) {
-          if (!userGuardianId || r.assigned_guardian_id !== userGuardianId) {
-            return false;
-          }
-        } else if (!isPending) {
+        if (status !== "pending" || r.assigned_guardian_id) {
           return false;
         }
 
@@ -371,25 +355,49 @@ export async function acceptReportHandler(
 
     const nowIso = new Date().toISOString();
 
-    // 4. Update report status to accepted and lock to this Guardian
+    // 4. Atomically update report status to accepted ONLY if still pending & unclaimed
     const updatePayload: any = {
       status: "accepted",
       assigned_guardian_id: guardianId,
-      accepted_at: report.accepted_at || nowIso,
+      accepted_at: nowIso,
     };
 
     const { data: updatedReport, error: updateError } = await supabase
       .from("reports")
       .update(updatePayload)
       .eq("id", id)
+      .in("status", ["pending", "Pending"])
+      .is("assigned_guardian_id", null)
       .select()
-      .single();
+      .maybeSingle();
 
     if (updateError) {
       console.error("[ReportAccept] Error updating report:", updateError);
       return res.status(500).json({
         success: false,
         message: updateError.message || "Failed to update report",
+      });
+    }
+
+    // If 0 rows matched the atomic condition, another Guardian claimed it concurrently or status changed
+    if (!updatedReport) {
+      const { data: latestReport } = await supabase
+        .from("reports")
+        .select("status, assigned_guardian_id")
+        .eq("id", id)
+        .maybeSingle();
+
+      if (latestReport?.assigned_guardian_id === guardianId) {
+        return res.status(200).json({
+          success: true,
+          message: "Rescue already accepted by your account",
+          report: { ...report, ...latestReport },
+        });
+      }
+
+      return res.status(409).json({
+        success: false,
+        message: "This rescue has already been accepted by another responder",
       });
     }
 
@@ -434,6 +442,40 @@ export async function acceptReportHandler(
       console.warn("[ReportAccept] Rescue assignment check/insert warning:", assignErr);
     }
 
+    // 6. Record acceptance event in case_timeline if a rescue_case exists
+    try {
+      const { data: rescueCase } = await supabase
+        .from("rescue_cases")
+        .select("id")
+        .eq("report_id", id)
+        .maybeSingle();
+
+      if (rescueCase) {
+        await supabase.from("case_timeline").insert({
+          case_id: rescueCase.id,
+          actor_id: req.userId,
+          event_type: "rescue_accepted",
+          description: "Rescue report accepted by Guardian",
+          metadata: { guardianId, acceptedAt: nowIso },
+        });
+      }
+    } catch (timelineErr) {
+      console.warn("[ReportAccept] Case timeline log warning:", timelineErr);
+    }
+
+    // 7. Broadcast real-time removal from public pending maps & feeds via Socket.IO (public fields only)
+    try {
+      const io = req.app.get("io");
+      if (io) {
+        io.emit("report_accepted", {
+          reportId: id,
+          status: "accepted",
+        });
+      }
+    } catch (socketErr) {
+      console.warn("[ReportAccept] Socket broadcast warning:", socketErr);
+    }
+
     return res.status(200).json({
       success: true,
       message: "Rescue accepted successfully",
@@ -444,6 +486,42 @@ export async function acceptReportHandler(
     return res.status(500).json({
       success: false,
       message: err.message || "Failed to accept rescue report",
+    });
+  }
+}
+
+/**
+ * GET /api/reports/pending
+ * Centralized endpoint returning ONLY genuinely pending & unclaimed rescue reports
+ */
+export async function getPendingReports(
+  _req: AuthenticatedRequest,
+  res: Response
+) {
+  try {
+    const { data: reports, error } = await supabase
+      .from("reports")
+      .select("id, image_url, latitude, longitude, animal_type, severity, priority, ai_advice, status, created_at, assigned_guardian_id")
+      .in("status", ["pending", "Pending"])
+      .is("assigned_guardian_id", null)
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      return res.status(500).json({
+        success: false,
+        message: error.message,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      reports: reports || [],
+    });
+  } catch (err: any) {
+    console.error("[ReportDiscovery] Exception in getPendingReports:", err);
+    return res.status(500).json({
+      success: false,
+      message: err.message || "Failed to load pending reports",
     });
   }
 }

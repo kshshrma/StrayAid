@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getImmediateRescues, getNearbyReports, acceptReportHandler } from "../controllers/reportController";
+import { getImmediateRescues, getNearbyReports, acceptReportHandler, getPendingReports } from "../controllers/reportController";
 import {
   createLostFoundReport,
   submitSighting,
@@ -13,6 +13,7 @@ import { requireAuth } from "../middleware/auth";
 
 const router = Router();
 
+router.get("/pending", requireAuth, getPendingReports);
 router.get("/immediate", requireAuth, getImmediateRescues);
 router.get("/nearby", requireAuth, getNearbyReports);
 router.get("/my", requireAuth, getMyReports);

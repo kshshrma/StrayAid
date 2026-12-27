@@ -159,6 +159,7 @@ export async function updateAssignment(
     const allowedStatuses = [
       "accepted",
       "rejected",
+      "cancelled",
       "enroute",
       "rescued",
       "completed",
@@ -258,13 +259,13 @@ export async function updateAssignment(
     let isValidTransition = false;
 
     if (currentStatus === "pending") {
-      isValidTransition = status === "accepted" || status === "rejected";
+      isValidTransition = status === "accepted" || status === "rejected" || status === "cancelled";
     } else if (currentStatus === "accepted") {
-      isValidTransition = status === "enroute" || status === "rescued" || status === "completed" || status === "rejected";
+      isValidTransition = status === "enroute" || status === "rescued" || status === "completed" || status === "rejected" || status === "cancelled";
     } else if (currentStatus === "enroute") {
-      isValidTransition = status === "rescued" || status === "completed";
+      isValidTransition = status === "rescued" || status === "completed" || status === "cancelled";
     } else if (currentStatus === "rescued") {
-      isValidTransition = status === "completed";
+      isValidTransition = status === "completed" || status === "cancelled";
     }
 
     if (!isValidTransition) {
@@ -274,14 +275,45 @@ export async function updateAssignment(
       });
     }
 
-    // Update assignment
     const nowIso = new Date().toISOString();
+
+    // Atomic report claim when accepting
+    if (status === "accepted") {
+      const { data: atomicReport, error: atomicErr } = await supabase
+        .from("reports")
+        .update({
+          status: "accepted",
+          assigned_guardian_id: guardian.id,
+          accepted_at: nowIso,
+        })
+        .eq("id", assignment.report_id)
+        .in("status", ["pending", "Pending"])
+        .is("assigned_guardian_id", null)
+        .select("id")
+        .maybeSingle();
+
+      if (atomicErr) {
+        return res.status(500).json({
+          success: false,
+          message: atomicErr.message,
+        });
+      }
+
+      if (!atomicReport) {
+        return res.status(409).json({
+          success: false,
+          message: "This rescue has already been accepted by another responder",
+        });
+      }
+    }
+
+    // Update assignment atomically against currentStatus
     const updateData: any = {
       status,
       updated_at: nowIso,
     };
 
-    if (status === "accepted" || status === "rejected") {
+    if (status === "accepted" || status === "rejected" || status === "cancelled") {
       updateData.responded_at = nowIso;
     }
 
@@ -292,8 +324,9 @@ export async function updateAssignment(
       .from("rescue_assignments")
       .update(updateData)
       .eq("id", id)
+      .eq("status", currentStatus)
       .select()
-      .single();
+      .maybeSingle();
 
     if (updateError) {
       console.error(
@@ -307,19 +340,18 @@ export async function updateAssignment(
       });
     }
 
+    if (!updatedAssignment) {
+      return res.status(409).json({
+        success: false,
+        message: "Assignment state changed concurrently. Please refresh.",
+      });
+    }
+
     // Handle Report status updates and other side-effects
     try {
-      if (status === "accepted") {
-        await supabase
-          .from("reports")
-          .update({
-            status: "accepted",
-            assigned_guardian_id: guardian.id,
-            accepted_at: nowIso,
-            updated_at: nowIso,
-          })
-          .eq("id", assignment.report_id);
+      const io = req.app.get("io");
 
+      if (status === "accepted") {
         // Cancel any other pending assignments for this report to other guardians
         await supabase
           .from("rescue_assignments")
@@ -327,8 +359,15 @@ export async function updateAssignment(
           .eq("report_id", assignment.report_id)
           .neq("guardian_id", guardian.id)
           .eq("status", "pending");
-      } else if (status === "rejected") {
-        // If this report was assigned to this guardian, clear it
+
+        if (io) {
+          io.emit("report_accepted", {
+            reportId: assignment.report_id,
+            status: "accepted",
+          });
+        }
+      } else if (status === "rejected" || status === "cancelled") {
+        // If this report was assigned to this guardian, return it to pending for reassignment
         await supabase
           .from("reports")
           .update({
@@ -339,6 +378,13 @@ export async function updateAssignment(
           .eq("id", assignment.report_id)
           .eq("assigned_guardian_id", guardian.id);
 
+        if (io) {
+          io.emit("report_status_updated", {
+            reportId: assignment.report_id,
+            status: "pending",
+          });
+        }
+
         // Trigger fallback dispatch to next Guardian
         const { data: report } = await supabase
           .from("reports")
@@ -347,14 +393,13 @@ export async function updateAssignment(
           .single();
 
         if (report && report.latitude !== null && report.longitude !== null) {
-          // Fire-and-forget next dispatch trigger
           dispatchReport(
             report.id,
             report.latitude,
             report.longitude,
             report.severity || "Medium"
           ).catch((err) =>
-            console.error("[Dispatch] Fallback dispatch failed on reject:", err)
+            console.error("[Dispatch] Fallback dispatch failed on reject/cancel:", err)
           );
         }
       } else if (status === "enroute") {
@@ -365,6 +410,13 @@ export async function updateAssignment(
             enroute_at: nowIso,
           })
           .eq("id", assignment.report_id);
+
+        if (io) {
+          io.emit("report_status_updated", {
+            reportId: assignment.report_id,
+            status: "enroute",
+          });
+        }
       } else if (status === "rescued") {
         await supabase
           .from("reports")
@@ -373,6 +425,13 @@ export async function updateAssignment(
             rescued_at: nowIso,
           })
           .eq("id", assignment.report_id);
+
+        if (io) {
+          io.emit("report_status_updated", {
+            reportId: assignment.report_id,
+            status: "rescued",
+          });
+        }
       } else if (status === "completed") {
         // Update report status to completed
         await supabase
@@ -382,6 +441,13 @@ export async function updateAssignment(
             completed_at: nowIso,
           })
           .eq("id", assignment.report_id);
+
+        if (io) {
+          io.emit("report_status_updated", {
+            reportId: assignment.report_id,
+            status: "completed",
+          });
+        }
 
         // Calculate exact, distinct completed rescues for this Guardian only
         const { data: completedList } = await supabase
@@ -901,12 +967,25 @@ export async function getMyAcceptedRescues(
       .eq("assigned_guardian_id", guardian.id)
       .in("status", ["accepted", "enroute", "rescued", "completed", "Accepted", "Enroute", "Rescued", "Completed"]);
 
-    // 2. Query assignments for this guardian
+    // 2. Query assignments for this guardian (including cancelled/rejected for history filter)
     const { data: assignments } = await supabase
       .from("rescue_assignments")
       .select("id, report_id, status, distance_km, dispatch_score, created_at, updated_at, responded_at")
       .eq("guardian_id", guardian.id)
-      .in("status", ["accepted", "enroute", "rescued", "completed", "Accepted", "Enroute", "Rescued", "Completed"])
+      .in("status", [
+        "accepted",
+        "enroute",
+        "rescued",
+        "completed",
+        "cancelled",
+        "rejected",
+        "Accepted",
+        "Enroute",
+        "Rescued",
+        "Completed",
+        "Cancelled",
+        "Rejected",
+      ])
       .order("updated_at", { ascending: false });
 
     const reportMap = new Map<string, any>();
@@ -936,6 +1015,7 @@ export async function getMyAcceptedRescues(
         success: true,
         rescues: [],
         livesSavedCount: 0,
+        acceptedCount: 0,
         activeCount: 0,
       });
     }
@@ -965,10 +1045,19 @@ export async function getMyAcceptedRescues(
       ["accepted", "enroute", "rescued"].includes(c.assignmentStatus)
     ).length;
 
+    const completedCount = combined.filter((c) =>
+      ["completed", "resolved"].includes(c.assignmentStatus)
+    ).length;
+
+    const acceptedCount = combined.filter((c) =>
+      !["cancelled", "rejected", "failed", "expired"].includes(c.assignmentStatus)
+    ).length;
+
     return res.status(200).json({
       success: true,
       rescues: combined,
-      livesSavedCount: combined.length,
+      livesSavedCount: completedCount,
+      acceptedCount,
       activeCount,
     });
   } catch (err: any) {
