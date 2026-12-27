@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, Link } from "react-router-dom";
 import { getReportById } from "../../services/report/getReportById";
 import { acceptReport } from "../../services/report/acceptReport";
 import { subscribeReports } from "../../services/report/subscribeReports";
+import { getSocket } from "../../services/socket";
 import { supabase } from "../../lib/supabase";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
@@ -98,8 +99,19 @@ export default function ReportDetails() {
       loadReport();
     });
 
+    const socket = getSocket();
+    const handleSocketChange = (payload: { reportId?: string }) => {
+      if (!payload?.reportId || payload.reportId === id) {
+        loadReport();
+      }
+    };
+    socket.on("report_accepted", handleSocketChange);
+    socket.on("report_status_updated", handleSocketChange);
+
     return () => {
       channel.unsubscribe();
+      socket.off("report_accepted", handleSocketChange);
+      socket.off("report_status_updated", handleSocketChange);
     };
   }, [id]);
 
@@ -351,13 +363,19 @@ export default function ReportDetails() {
                 )}
               </button>
             ) : isAcceptedByMe ? (
-              <div className="w-full rounded-2xl glass bg-emerald-500/10 border border-emerald-500/25 p-4 text-center space-y-1 shadow-xs">
+              <div className="w-full rounded-2xl glass bg-emerald-500/10 border border-emerald-500/25 p-4 text-center space-y-2 shadow-xs">
                 <div className="flex items-center justify-center gap-2 text-emerald-800 font-extrabold text-sm">
                   <span>🛡️ You Have Accepted This Rescue</span>
                 </div>
                 <p className="text-xs text-emerald-700 font-medium">
                   Status: <span className="capitalize font-bold">{report.status}</span> • Assignment locked to your account
                 </p>
+                <Link
+                  to="/rescues/saved"
+                  className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition"
+                >
+                  Open My Rescues & Lives Saved →
+                </Link>
               </div>
             ) : isCompleted ? (
               <div className="w-full rounded-2xl glass bg-slate-100/80 border border-slate-200/80 p-3.5 text-center text-slate-700 font-bold text-sm shadow-xs">
