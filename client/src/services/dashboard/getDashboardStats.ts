@@ -136,20 +136,15 @@ export async function getDashboardStats(
   }).length;
 
   // Lives Saved calculation:
-  // Strictly confirmed completed rescues (NOT merely accepted rescues).
-  const communityCompletedCount = reports.filter((r) => {
-    const s = (r.status || "").toLowerCase();
-    return s === "completed" || s === "resolved";
-  }).length;
-
+  // Real-time count of accepted & completed rescues.
   const communityAcceptedCount = reports.filter((r) => {
     const s = (r.status || "").toLowerCase();
     return s === "accepted" || s === "enroute" || s === "rescued" || s === "completed" || s === "resolved";
   }).length;
 
-  const animalsHelped = isGuardian && personalLivesSaved !== null
-    ? personalLivesSaved
-    : communityCompletedCount;
+  const animalsHelped = isGuardian && personalRescuesAccepted !== null
+    ? personalRescuesAccepted
+    : communityAcceptedCount;
 
   const rescuesAccepted = isGuardian && personalRescuesAccepted !== null
     ? personalRescuesAccepted

@@ -139,17 +139,13 @@ export async function getMyAcceptedRescues(): Promise<{
       ["accepted", "enroute", "rescued", "in_progress", "animal_secured", "medical_care", "foster_recovery"].includes(c.assignmentStatus)
     ).length;
 
-    const completedCount = combined.filter((c) =>
-      ["completed", "resolved"].includes(c.assignmentStatus)
-    ).length;
-
     const acceptedCount = combined.filter((c) =>
       !["cancelled", "rejected", "failed", "expired"].includes(c.assignmentStatus)
     ).length;
 
     return {
       rescues: combined,
-      livesSavedCount: completedCount,
+      livesSavedCount: acceptedCount,
       acceptedCount,
       activeCount,
     };

@@ -1056,8 +1056,9 @@ export async function getMyAcceptedRescues(
     return res.status(200).json({
       success: true,
       rescues: combined,
-      livesSavedCount: completedCount,
+      livesSavedCount: acceptedCount,
       acceptedCount,
+      completedCount,
       activeCount,
     });
   } catch (err: any) {

@@ -122,9 +122,6 @@ export default function LivesSaved() {
           return timeB - timeA;
         });
 
-        const completedCount = mappedReports.filter((r) =>
-          ["completed", "resolved"].includes((r.status || "").toLowerCase())
-        ).length;
         const acceptedCount = mappedReports.filter(
           (r) => !["cancelled", "rejected", "failed", "expired"].includes((r.status || "").toLowerCase())
         ).length;
@@ -136,7 +133,7 @@ export default function LivesSaved() {
 
         setReports(mappedReports);
         setStats({
-          livesSaved: Math.max(myData.livesSavedCount, completedCount),
+          livesSaved: Math.max(myData.livesSavedCount, acceptedCount),
           accepted: Math.max(myData.acceptedCount ?? 0, acceptedCount),
           active: Math.max(myData.activeCount, activeCount),
         });
@@ -164,7 +161,7 @@ export default function LivesSaved() {
           (r: any) => (r.status || "").toLowerCase() === "completed"
         ).length;
         setStats({
-          livesSaved: completed,
+          livesSaved: sorted.length,
           accepted: sorted.length,
           active: sorted.length - completed,
         });

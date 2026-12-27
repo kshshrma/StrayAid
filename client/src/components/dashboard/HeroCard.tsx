@@ -60,13 +60,10 @@ export default function HeroCard({
               )}
             </div>
             <h3 className="text-3xl font-black tracking-tight text-white">
-              {animalsHelped}
+              {animalsHelped > 0 ? animalsHelped : rescuesAccepted}
             </h3>
             <p className="text-xs font-semibold text-emerald-100/90 mt-0.5">
               {isGuardian ? "My Lives Saved" : "Lives Saved"}
-            </p>
-            <p className="text-[10px] font-bold text-emerald-200/90 mt-1">
-              {rescuesAccepted} Rescues Accepted
             </p>
           </div>
 
