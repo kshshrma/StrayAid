@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { getReports } from "../../services/report/getReports";
+import { getPendingReports } from "../../services/report/getReports";
 import { subscribeReports } from "../../services/report/subscribeReports";
+import { getSocket } from "../../services/socket";
 import { supabase } from "../../lib/supabase";
 
 interface Report {
@@ -56,12 +57,12 @@ export default function ReportsFeed() {
 
   async function loadReports() {
     try {
-      const data = await getReports();
+      const data = await getPendingReports();
 
       // Only pending (unclaimed) reports: accepted rescues are removed and visible only in Lives Saved
       const visible = (data || []).filter((report: any) => {
         const s = (report.status || "").toLowerCase();
-        return s === "pending";
+        return s === "pending" && !report.assigned_guardian_id;
       });
 
       const sorted = visible.sort((a: Report, b: Report) => {
@@ -87,8 +88,20 @@ export default function ReportsFeed() {
       loadReports();
     });
 
+    const socket = getSocket();
+    const handleReportChanged = (payload: { reportId?: string }) => {
+      if (payload?.reportId) {
+        setReports((prev) => prev.filter((r) => r.id !== payload.reportId));
+      }
+      loadReports();
+    };
+    socket.on("report_accepted", handleReportChanged);
+    socket.on("report_status_updated", handleReportChanged);
+
     return () => {
       channel.unsubscribe();
+      socket.off("report_accepted", handleReportChanged);
+      socket.off("report_status_updated", handleReportChanged);
     };
   }, [guardianId]);
 

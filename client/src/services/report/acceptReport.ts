@@ -24,8 +24,20 @@ export async function acceptReport(id: string) {
       if (data.report) {
         return data.report;
       }
+    } else if (res.status === 409 || res.status === 400 || res.status === 403 || res.status === 404) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.message || "This rescue has already been accepted by another responder.");
     }
-  } catch (backendErr) {
+  } catch (backendErr: any) {
+    if (
+      backendErr?.message?.includes("already been") ||
+      backendErr?.message?.includes("already accepted") ||
+      backendErr?.message?.includes("already completed") ||
+      backendErr?.message?.includes("already claimed") ||
+      backendErr?.message?.includes("Unable to verify")
+    ) {
+      throw backendErr;
+    }
     console.warn("Backend accept endpoint error, falling back to direct Supabase update:", backendErr);
   }
 
@@ -69,11 +81,17 @@ export async function acceptReport(id: string) {
     .from("reports")
     .update(updatePayload)
     .eq("id", id)
+    .in("status", ["pending", "Pending"])
+    .is("assigned_guardian_id", null)
     .select()
-    .single();
+    .maybeSingle();
 
   if (error) {
     throw error;
+  }
+
+  if (!data) {
+    throw new Error("This rescue has already been accepted by another responder.");
   }
 
   // Also record rescue assignment if guardian profile exists

@@ -4,6 +4,7 @@ import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import { getNearbyReports } from "../../services/report/getNearbyReports";
 import { subscribeReports } from "../../services/report/subscribeReports";
+import { getSocket } from "../../services/socket";
 import { supabase } from "../../lib/supabase";
 
 interface Report {
@@ -56,15 +57,10 @@ export default function NearbyReports() {
       setError(null);
       const data = await getNearbyReports(lat, lon, 10);
 
-      // Filter: only pending reports OR reports accepted by this user
+      // Filter: ONLY genuinely pending & unclaimed reports
       const visible = (data || []).filter((r: any) => {
         const s = (r.status || "").toLowerCase();
-        const isPending = s === "pending";
-        const isAccepted = s === "accepted" || s === "enroute" || s === "rescued";
-        if (isAccepted) {
-          return guardianId && r.assigned_guardian_id === guardianId;
-        }
-        return isPending;
+        return s === "pending" && !r.assigned_guardian_id;
       });
 
       setReports(visible);
@@ -100,8 +96,20 @@ export default function NearbyReports() {
       loadNearby(userCoords.lat, userCoords.lon);
     });
 
+    const socket = getSocket();
+    const handleReportChanged = (payload: { reportId?: string }) => {
+      if (payload?.reportId) {
+        setReports((prev) => prev.filter((r) => r.id !== payload.reportId));
+      }
+      loadNearby(userCoords.lat, userCoords.lon);
+    };
+    socket.on("report_accepted", handleReportChanged);
+    socket.on("report_status_updated", handleReportChanged);
+
     return () => {
       channel.unsubscribe();
+      socket.off("report_accepted", handleReportChanged);
+      socket.off("report_status_updated", handleReportChanged);
     };
   }, [userCoords, guardianId]);
 

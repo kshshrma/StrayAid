@@ -13,6 +13,7 @@ import L from "leaflet";
 
 import { getReports } from "../../services/report/getReports";
 import { subscribeReports } from "../../services/report/subscribeReports";
+import { getSocket } from "../../services/socket";
 import { supabase } from "../../lib/supabase";
 
 import {
@@ -167,6 +168,16 @@ export default function RescueMap() {
       loadReports();
     });
 
+    const socket = getSocket();
+    const handleReportChanged = (payload: { reportId?: string }) => {
+      if (payload?.reportId) {
+        setReports((prev) => prev.filter((r) => r.id !== payload.reportId));
+      }
+      loadReports();
+    };
+    socket.on("report_accepted", handleReportChanged);
+    socket.on("report_status_updated", handleReportChanged);
+
     const assignmentsChannel = supabase
       .channel("public:rescue_assignments")
       .on("postgres_changes", { event: "*", schema: "public", table: "rescue_assignments" }, () => {
@@ -201,6 +212,8 @@ export default function RescueMap() {
       reportChannel.unsubscribe();
       assignmentsChannel.unsubscribe();
       guardiansChannel.unsubscribe();
+      socket.off("report_accepted", handleReportChanged);
+      socket.off("report_status_updated", handleReportChanged);
     };
   }, [myLocation]);
 
@@ -257,15 +270,10 @@ export default function RescueMap() {
   }, [myLocation, reports, paramLat, paramLng]);
 
   const markers = useMemo(() => {
-    // Only show pending reports, OR reports accepted by this specific guardian
+    // Only show genuinely pending & unclaimed reports on the public Live Rescue Map
     const visibleReports = reports.filter((report) => {
       const s = (report.status || "").toLowerCase();
-      const isPending = s === "pending";
-      const isAccepted = s === "accepted" || s === "enroute" || s === "rescued";
-      if (isAccepted) {
-        return myGuardianId && report.assigned_guardian_id === myGuardianId;
-      }
-      return isPending;
+      return s === "pending" && !report.assigned_guardian_id;
     });
 
     return visibleReports.map((report) => {
