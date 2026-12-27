@@ -411,6 +411,11 @@ export async function markAsReunited(req: AuthenticatedRequest, res: Response) {
       return res.status(500).json({ success: false, message: error.message });
     }
 
+    const io = req.app.get("io");
+    if (io) {
+      io.emit("lost_found_reunited", { reportId });
+    }
+
     return res.json({ success: true });
   } catch (err: any) {
     console.error("[LostFoundController] Error marking reunited:", err);

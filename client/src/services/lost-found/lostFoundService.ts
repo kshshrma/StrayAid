@@ -133,7 +133,9 @@ export async function getLostFoundPets(): Promise<LostFoundPet[]> {
 export async function getLostFoundPetsForUser(userId: string): Promise<LostFoundPet[]> {
   const { data: reports, error } = await supabase
     .from("reports")
-    .select("*");
+    .select("*")
+    .in("status", ["lost", "found", "reunited"])
+    .order("created_at", { ascending: false });
 
   if (error) throw error;
   if (!reports) return [];
@@ -252,25 +254,78 @@ export async function dismissMatchOnBackend(reportId: string, matchId: string) {
   return result;
 }
 
-// Mark reunited wrapper
+// Mark reunited wrapper ("Animal Got Home")
 export async function markReunitedOnBackend(reportId: string, reunionPhotoFile?: File) {
   let photoUrl = "";
   if (reunionPhotoFile) {
     photoUrl = await uploadImage(reunionPhotoFile);
   }
 
-  const headers = await getAuthHeaders();
-  const response = await fetch(`${API_URL}/api/reports/${reportId}/reunited`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ photoUrl }),
-  });
+  try {
+    const headers = await getAuthHeaders();
+    const response = await fetch(`${API_URL}/api/reports/${reportId}/reunited`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ photoUrl }),
+    });
 
-  const result = await response.json();
-  if (!response.ok) {
-    throw new Error(result.message || "Failed to mark as reunited");
+    if (response.ok) {
+      return await response.json();
+    }
+
+    if (response.status === 403 || response.status === 404) {
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(errData.message || "Unable to mark report as Animal Got Home");
+    }
+  } catch (err: any) {
+    if (err?.message?.includes("Forbidden") || err?.message?.includes("Unable to mark")) {
+      throw err;
+    }
+    console.warn("[LostFoundService] Backend markReunited failed, falling back to Supabase:", err);
   }
-  return result;
+
+  // Direct Supabase fallback
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.user) {
+    throw new Error("Please sign in to mark this report as Animal Got Home.");
+  }
+
+  const { data: report, error: fetchErr } = await supabase
+    .from("reports")
+    .select("id, ai_advice")
+    .eq("id", reportId)
+    .single();
+
+  if (fetchErr || !report) {
+    throw new Error("Report not found");
+  }
+
+  let meta: any = {};
+  try {
+    meta = JSON.parse(report.ai_advice || "{}");
+  } catch {}
+
+  if (meta.reporterId !== session.user.id) {
+    throw new Error("Forbidden: Only the user who uploaded this report can mark it as Animal Got Home.");
+  }
+
+  meta.reunited = true;
+  meta.reunionPhotoUrl = photoUrl || "";
+  meta.reunitedAt = new Date().toISOString();
+
+  const { error: updateErr } = await supabase
+    .from("reports")
+    .update({
+      status: "reunited",
+      ai_advice: JSON.stringify(meta),
+    })
+    .eq("id", reportId);
+
+  if (updateErr) {
+    throw updateErr;
+  }
+
+  return { success: true };
 }
 
 export async function getLostFoundPetById(reportId: string): Promise<LostFoundPet | null> {
@@ -327,50 +382,61 @@ export async function getLostFoundPetById(reportId: string): Promise<LostFoundPe
 }
 
 export async function getMyLostFoundPets(): Promise<LostFoundPet[]> {
-  const headers = await getAuthHeaders();
-  const response = await fetch(`${API_URL}/api/reports/my`, {
-    method: "GET",
-    headers,
-  });
+  try {
+    const headers = await getAuthHeaders();
+    const response = await fetch(`${API_URL}/api/reports/my`, {
+      method: "GET",
+      headers,
+    });
 
-  const result = await response.json();
-  if (!response.ok) {
-    throw new Error(result.message || "Failed to load your reports");
+    if (response.ok) {
+      const result = await response.json();
+      const reports = result.reports || [];
+
+      return reports
+        .filter((row: any) => ["lost", "found", "reunited"].includes((row.status || "").toLowerCase()))
+        .map((row: any) => {
+          let metadata: any = {};
+          try {
+            metadata = JSON.parse(row.ai_advice || "{}");
+          } catch (e) {}
+
+          const reporterId = metadata.reporterId || "6c4c4175-c2c4-470b-a5d5-c86639f3e949";
+
+          return {
+            id: row.id,
+            type: (row.status === "reunited" ? (metadata.originalType || "lost") : row.status) as "lost" | "found",
+            animal: row.animal_type || "Other",
+            breed: metadata.breed || "",
+            color: metadata.color || "",
+            collarColor: metadata.collarColor || "",
+            uniqueId: metadata.uniqueId || "",
+            location: `${row.latitude}, ${row.longitude}`,
+            address: metadata.address || "",
+            date: metadata.date || (row.created_at ? row.created_at.split("T")[0] : ""),
+            description: metadata.description || "",
+            image: row.image_url || "",
+            additionalInfo: metadata.additionalInfo || "",
+            name: metadata.name || "",
+            contactNumber: metadata.contactNumber || "",
+            reporterId,
+            ownerId: reporterId,
+            ownerName: "You",
+            urgency: metadata.urgency || "Normal",
+            reunited: metadata.reunited || (row.status === "reunited"),
+            reunionPhotoUrl: metadata.reunionPhotoUrl || "",
+            reunitedAt: metadata.reunitedAt || "",
+          };
+        });
+    }
+  } catch (err) {
+    console.warn("[LostFoundService] Backend getMyLostFoundPets failed, falling back to Supabase:", err);
   }
 
-  const reports = result.reports || [];
-
-  return reports.map((row: any) => {
-    let metadata: any = {};
-    try {
-      metadata = JSON.parse(row.ai_advice || "{}");
-    } catch (e) {}
-
-    const reporterId = metadata.reporterId || "6c4c4175-c2c4-470b-a5d5-c86639f3e949";
-
-    return {
-      id: row.id,
-      type: (row.status === "reunited" ? (metadata.originalType || "lost") : row.status) as "lost" | "found",
-      animal: row.animal_type || "Other",
-      breed: metadata.breed || "",
-      color: metadata.color || "",
-      collarColor: metadata.collarColor || "",
-      uniqueId: metadata.uniqueId || "",
-      location: `${row.latitude}, ${row.longitude}`,
-      address: metadata.address || "",
-      date: metadata.date || (row.created_at ? row.created_at.split("T")[0] : ""),
-      description: metadata.description || "",
-      image: row.image_url || "",
-      additionalInfo: metadata.additionalInfo || "",
-      name: metadata.name || "",
-      contactNumber: metadata.contactNumber || "",
-      reporterId,
-      ownerId: reporterId,
-      ownerName: "You", // Explicitly show "You" for reports owned by the logged-in user
-      urgency: metadata.urgency || "Normal",
-      reunited: metadata.reunited || (row.status === "reunited"),
-      reunionPhotoUrl: metadata.reunionPhotoUrl || "",
-      reunitedAt: metadata.reunitedAt || "",
-    };
-  });
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.user) {
+    return [];
+  }
+  const userPets = await getLostFoundPetsForUser(session.user.id);
+  return userPets.map((p) => ({ ...p, ownerName: "You" }));
 }
