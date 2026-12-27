@@ -57,9 +57,10 @@ export interface LostFoundPet {
 
 interface AnimalReportCardProps {
   pet: LostFoundPet;
+  onReunited?: (reportId: string) => void;
 }
 
-export default function AnimalReportCard({ pet }: AnimalReportCardProps) {
+export default function AnimalReportCard({ pet, onReunited }: AnimalReportCardProps) {
   const { activeChat, setActiveChat } = useNotification();
   const [showDetails, setShowDetails] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
@@ -266,9 +267,25 @@ export default function AnimalReportCard({ pet }: AnimalReportCardProps) {
     setReunionPhotoPreview(URL.createObjectURL(file));
   }
 
+  async function handleQuickMarkHome() {
+    if (!confirm("Mark this report as 'Animal Got Home'? It will be removed from the public Lost & Found feed and kept in your My Reports section.")) return;
+    setReuniting(true);
+    try {
+      await markReunitedOnBackend(pet.id);
+      setReunitedState(true);
+      onReunited?.(pet.id);
+      alert("🏠 Marked as Animal Got Home! Removed from public Lost & Found feed and saved in My Reports.");
+    } catch (err: any) {
+      console.error(err);
+      alert(err.message || "Failed to mark as Animal Got Home.");
+    } finally {
+      setReuniting(false);
+    }
+  }
+
   async function handleMarkReunited(e: React.FormEvent) {
     e.preventDefault();
-    if (!confirm("Are you sure this animal has been safely reunited? This will close the case.")) return;
+    if (!confirm("Mark this report as 'Animal Got Home'? It will be removed from the public Lost & Found feed and kept in your My Reports section.")) return;
     setReuniting(true);
     try {
       await markReunitedOnBackend(pet.id, reunionPhoto || undefined);
@@ -277,7 +294,8 @@ export default function AnimalReportCard({ pet }: AnimalReportCardProps) {
         setReunionPhotoUrl(reunionPhotoPreview);
       }
       setShowReunionForm(false);
-      alert("🎉 Case closed! Congratulations on reuniting them!");
+      onReunited?.(pet.id);
+      alert("🏠 Marked as Animal Got Home! Removed from public Lost & Found feed and saved in My Reports.");
     } catch (err: any) {
       console.error(err);
       alert(err.message || "Failed to finalize reunion.");
@@ -336,7 +354,7 @@ export default function AnimalReportCard({ pet }: AnimalReportCardProps) {
                 : "bg-blue-500 text-white border-blue-400"
             }`}
           >
-            {reunitedState ? "❤️ Reunited" : pet.type === "lost" ? "🚨 Lost" : "✅ Found"}
+            {reunitedState ? "🏠 Animal Got Home" : pet.type === "lost" ? "🚨 Lost" : "✅ Found"}
           </span>
           {pet.urgency && pet.urgency !== "Normal" && !reunitedState && (
             <span className="absolute top-4 right-4 bg-orange-600 border border-orange-500 text-white text-[9px] font-black px-2.5 py-0.5 rounded-full shadow-sm uppercase tracking-wider">
@@ -387,14 +405,27 @@ export default function AnimalReportCard({ pet }: AnimalReportCardProps) {
               </span>
             </div>
 
-            <Button
-              onClick={() => setShowDetails(true)}
-              variant="outline"
-              size="sm"
-              className="w-full text-xs font-bold py-2 rounded-xl transition cursor-pointer border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-1"
-            >
-              <Info size={13} /> View Details
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                onClick={() => setShowDetails(true)}
+                variant="outline"
+                size="sm"
+                className="flex-1 text-xs font-bold py-2 rounded-xl transition cursor-pointer border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-1"
+              >
+                <Info size={13} /> View Details
+              </Button>
+
+              {isOwner && !reunitedState && (
+                <button
+                  type="button"
+                  disabled={reuniting}
+                  onClick={handleQuickMarkHome}
+                  className="flex-1 py-2 px-3 glass-button-primary text-xs font-bold rounded-xl transition cursor-pointer flex items-center justify-center gap-1 disabled:opacity-50"
+                >
+                  {reuniting ? "Saving..." : "🏠 Animal Got Home"}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </Card>
@@ -426,7 +457,7 @@ export default function AnimalReportCard({ pet }: AnimalReportCardProps) {
                       : "bg-blue-100 text-blue-700 border-blue-200"
                   }`}
                 >
-                  {reunitedState ? "❤️ Reunited" : pet.type === "lost" ? "🚨 Lost Pet" : "🔍 Found Sighting"}
+                  {reunitedState ? "🏠 Animal Got Home" : pet.type === "lost" ? "🚨 Lost Pet" : "🔍 Found Sighting"}
                 </span>
                 {pet.urgency && pet.urgency !== "Normal" && !reunitedState && (
                   <span className="bg-orange-100 border border-orange-200 text-orange-700 text-[9px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">
@@ -494,7 +525,7 @@ export default function AnimalReportCard({ pet }: AnimalReportCardProps) {
                 {reunitedState && (
                   <div className="p-4 bg-emerald-50 border border-emerald-150 rounded-2xl text-center space-y-2 animate-fadeIn">
                     <h3 className="text-sm font-black text-emerald-800 flex items-center justify-center gap-1.5">
-                      <Award size={16} /> Reunited!
+                      <Award size={16} /> Animal Got Home!
                     </h3>
                     <p className="text-[11px] text-emerald-700 font-semibold leading-relaxed">
                       {pet.name || "This pet"} is safely back home. Thank you to everyone who helped!
@@ -544,7 +575,7 @@ export default function AnimalReportCard({ pet }: AnimalReportCardProps) {
                           onClick={() => setShowReunionForm(true)}
                           className="flex-1 py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-[10px] flex items-center justify-center gap-1 cursor-pointer"
                         >
-                          Mark Reunited
+                          🏠 Animal Got Home
                         </button>
                       )}
                     </div>
@@ -553,7 +584,7 @@ export default function AnimalReportCard({ pet }: AnimalReportCardProps) {
 
                 {showReunionForm && (
                   <form onSubmit={handleMarkReunited} className="p-4 bg-emerald-50/50 border border-emerald-100 rounded-2xl space-y-3.5 animate-fadeIn">
-                    <h4 className="text-xs font-black text-emerald-800">🎉 Mark Pet as Reunited!</h4>
+                    <h4 className="text-xs font-black text-emerald-800">🏠 Mark Animal Got Home!</h4>
                     <p className="text-[10px] text-slate-500 font-semibold leading-relaxed">
                       Upload a final photo of the reunited animal to close this case and celebrate.
                     </p>

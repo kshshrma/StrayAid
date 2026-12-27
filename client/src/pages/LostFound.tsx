@@ -463,8 +463,17 @@ export default function LostFound() {
       )
       .subscribe();
 
+    const socket = getSocket();
+    const handleReunitedBroadcast = (payload: { reportId?: string }) => {
+      if (payload?.reportId) {
+        setPets((prev) => prev.filter((p) => p.id !== payload.reportId));
+      }
+    };
+    socket.on("lost_found_reunited", handleReunitedBroadcast);
+
     return () => {
       channel.unsubscribe();
+      socket.off("lost_found_reunited", handleReunitedBroadcast);
     };
   }, [coords]);
 
@@ -510,6 +519,15 @@ export default function LostFound() {
 
   const filteredPets = filter === "all" ? pets : pets.filter((pet) => pet.type === filter);
   const filteredMyPets = filter === "all" ? myPets : myPets.filter((pet) => pet.type === filter);
+
+  function handlePetMarkedHome(reportId: string) {
+    // Immediately remove from public main Lost & Found feed
+    setPets((prev) => prev.filter((p) => p.id !== reportId));
+    // Mark as reunited ("Animal Got Home") in My Reports
+    setMyPets((prev) =>
+      prev.map((p) => (p.id === reportId ? { ...p, reunited: true } : p))
+    );
+  }
 
   function handleFormSubmitSuccess(newReport: LostFoundPet) {
     let petWithDistance = { ...newReport };
@@ -993,7 +1011,7 @@ export default function LostFound() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6 animate-fadeIn">
                   {filteredMyPets.map((pet) => (
                     <div key={pet.id} id={`report-card-${pet.id}`} className="h-full transition-all duration-300 rounded-3xl">
-                      <AnimalReportCard pet={pet} />
+                      <AnimalReportCard pet={pet} onReunited={handlePetMarkedHome} />
                     </div>
                   ))}
                 </div>
@@ -1273,7 +1291,7 @@ export default function LostFound() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6 animate-fadeIn">
                   {filteredPets.map((pet) => (
                     <div key={pet.id} id={`report-card-${pet.id}`} className="h-full transition-all duration-300 rounded-3xl">
-                      <AnimalReportCard pet={pet} />
+                      <AnimalReportCard pet={pet} onReunited={handlePetMarkedHome} />
                     </div>
                   ))}
                 </div>
