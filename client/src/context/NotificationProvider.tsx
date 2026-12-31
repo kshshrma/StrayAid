@@ -34,6 +34,10 @@ interface NotificationContextType {
   activeChat: { reportId: string; senderId: string; conversationId?: string; showReportDetails?: boolean } | null;
   setActiveChat: React.Dispatch<React.SetStateAction<{ reportId: string; senderId: string; conversationId?: string; showReportDetails?: boolean } | null>>;
   markConversationNotificationsAsRead: (conversationId: string) => void;
+  isMessagesSilenced: boolean;
+  toggleMessagesSilence: () => void;
+  isLostFoundSilenced: boolean;
+  toggleLostFoundSilence: () => void;
 }
 
 const DEFAULT_NOTIFICATIONS: AppNotification[] = [
@@ -107,16 +111,68 @@ export default function NotificationProvider({
     return DEFAULT_NOTIFICATIONS.filter((n) => !deletedIds.includes(n.id));
   });
   const [activeChat, setActiveChat] = useState<{ reportId: string; senderId: string; conversationId?: string; showReportDetails?: boolean } | null>(null);
+  const [isMessagesSilenced, setIsMessagesSilenced] = useState<boolean>(
+    () => localStorage.getItem("strayaid_messages_silenced") === "true"
+  );
+  const [isLostFoundSilenced, setIsLostFoundSilenced] = useState<boolean>(
+    () => localStorage.getItem("strayaid_lostfound_silenced") === "true"
+  );
 
-  const addMessageNotification = (msg: any) => {
+  const toggleMessagesSilence = () => {
+    setIsMessagesSilenced((prev) => {
+      const next = !prev;
+      localStorage.setItem("strayaid_messages_silenced", String(next));
+      return next;
+    });
+  };
+
+  const toggleLostFoundSilence = () => {
+    setIsLostFoundSilenced((prev) => {
+      const next = !prev;
+      localStorage.setItem("strayaid_lostfound_silenced", String(next));
+      return next;
+    });
+  };
+
+  const playNotificationChime = () => {
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(660, ctx.currentTime + 0.14);
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.18);
+    } catch {
+      // Ignore audio restrictions if user hasn't interacted yet
+    }
+  };
+
+  const addMessageNotification = (msg: any, isRealtime = false) => {
     const id = `msg-${msg.id}`;
     const deletedIds = JSON.parse(localStorage.getItem("strayaid_deleted_notification_ids") || "[]");
     if (deletedIds.includes(id)) return;
+
+    const silenced = localStorage.getItem("strayaid_messages_silenced") === "true";
+    if (isRealtime && silenced) {
+      return;
+    }
 
     const messageText = `"${msg.content}"`;
     setNotifications((prev) => {
       const exists = prev.some((n) => n.meta?.messageId === msg.id);
       if (exists) return prev;
+
+      if (isRealtime && !silenced) {
+        playNotificationChime();
+      }
 
       const newNotif: AppNotification = {
         id,
@@ -223,6 +279,7 @@ export default function NotificationProvider({
     let rescueChannel: any = null;
     let socketListener: ((data: any) => void) | null = null;
     let socketAlertListener: ((data: any) => void) | null = null;
+    let socketNewReportListener: ((data: any) => void) | null = null;
 
     async function initSubscription() {
       // Clean up previous subscriptions first to prevent leaks
@@ -243,6 +300,11 @@ export default function NotificationProvider({
         const socket = getSocket();
         socket.off("nearby_lost_found_alert", socketAlertListener);
         socketAlertListener = null;
+      }
+      if (socketNewReportListener) {
+        const socket = getSocket();
+        socket.off("new_lost_found_report", socketNewReportListener);
+        socketNewReportListener = null;
       }
 
       try {
@@ -274,13 +336,25 @@ export default function NotificationProvider({
                   if (newReport.status === "lost" || newReport.status === "found") {
                     const isSilenced = localStorage.getItem("strayaid_lostfound_silenced") === "true";
                     if (!isSilenced) {
-                      addNotification({
-                        category: "lost_found",
-                        title: "🐾 New Lost & Found Report",
-                        message: "A new animal report has been posted nearby.",
-                        read: false,
-                        linkUrl: "/lost-found",
-                        meta: { reportId: newReport.id },
+                      setNotifications((prev) => {
+                        if (prev.some((n) => n.meta?.reportId === newReport.id && !n.title.includes("✉️"))) {
+                          return prev;
+                        }
+                        playNotificationChime();
+                        return [
+                          {
+                            id: `lf-${newReport.id}`,
+                            category: "lost_found",
+                            title: `🐾 New ${newReport.status === "lost" ? "Lost" : "Found"} Report`,
+                            message: `A new ${newReport.animal_type || "animal"} report was just posted.`,
+                            timestamp: "Just now",
+                            read: false,
+                            imageUrl: newReport.image_url || undefined,
+                            linkUrl: "/lost-found",
+                            meta: { reportId: newReport.id },
+                          },
+                          ...prev,
+                        ];
                       });
                     }
                   } else {
@@ -323,7 +397,7 @@ export default function NotificationProvider({
         socketListener = (data: any) => {
           console.log("📨 Real-time secure message received via socket:", data);
           if (data && data.message) {
-            addMessageNotification(data.message);
+            addMessageNotification(data.message, true);
           }
         };
         socket.on("secure_message_received", socketListener);
@@ -334,11 +408,45 @@ export default function NotificationProvider({
           if (data && data.notification) {
             const isSilenced = localStorage.getItem("strayaid_lostfound_silenced") === "true";
             if (!isSilenced) {
+              playNotificationChime();
               addNotification(data.notification);
             }
           }
         };
         socket.on("nearby_lost_found_alert", socketAlertListener);
+
+        // Setup real-time Socket.IO listener for all new Lost/Found reports
+        socketNewReportListener = (data: any) => {
+          if (!data || !data.reportId) return;
+          if (data.reporterId === session.user.id) return;
+          const isSilenced = localStorage.getItem("strayaid_lostfound_silenced") === "true";
+          if (isSilenced) return;
+
+          setNotifications((prev) => {
+            if (prev.some((n) => n.meta?.reportId === data.reportId && !n.title.includes("✉️"))) {
+              return prev;
+            }
+            playNotificationChime();
+            const label = data.name ? `${data.name} (${data.breed})` : data.breed || data.animal || "Animal";
+            return [
+              {
+                id: `lf-${data.reportId}`,
+                category: "lost_found",
+                title: `🐾 New ${data.type === "lost" ? "Lost" : "Found"} Report: ${label}`,
+                message: data.address
+                  ? `Posted near ${data.address}`
+                  : "A new Lost & Found report was just added.",
+                timestamp: "Just now",
+                read: false,
+                imageUrl: data.imageUrl || undefined,
+                linkUrl: "/lost-found",
+                meta: { reportId: data.reportId },
+              },
+              ...prev,
+            ];
+          });
+        };
+        socket.on("new_lost_found_report", socketNewReportListener);
 
         // Fetch guardian profile if authenticated
         const { data: guardian } = await supabase
@@ -446,6 +554,10 @@ export default function NotificationProvider({
         activeChat,
         setActiveChat,
         markConversationNotificationsAsRead,
+        isMessagesSilenced,
+        toggleMessagesSilence,
+        isLostFoundSilenced,
+        toggleLostFoundSilence,
       }}
     >
       {children}
