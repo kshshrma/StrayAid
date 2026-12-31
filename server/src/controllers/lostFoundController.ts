@@ -96,6 +96,21 @@ export async function createLostFoundReport(req: AuthenticatedRequest, res: Resp
 
     const io = req.app.get("io");
 
+    // 0. Real-time global broadcast for new Lost/Found report on the Lost & Found feed
+    if (io) {
+      io.emit("new_lost_found_report", {
+        reportId: report.id,
+        type,
+        animal,
+        breed,
+        name: name || "",
+        address: address || "",
+        imageUrl: photoUrl,
+        reporterId: userId,
+        createdAt: report.created_at,
+      });
+    }
+
     // 1. Notify Nearby Available Guardians
     try {
       const { data: guardians } = await supabase
