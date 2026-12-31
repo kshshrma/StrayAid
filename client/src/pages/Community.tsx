@@ -7,7 +7,6 @@ import {
 import { supabase } from "../lib/supabase";
 import { getProfile } from "../services/profile/getProfile";
 import { getGuardian } from "../services/guardian/getGuardian";
-import { getDashboardStats } from "../services/dashboard/getDashboardStats";
 import { getMyAcceptedRescues } from "../services/rescue/getMyAcceptedRescues";
 import {
   getCommunityPosts,
@@ -82,22 +81,13 @@ export default function Community() {
         role = `${profile.city} Guardian`;
       }
 
-      // Fetch accurate real-time lives saved count identical to home page rescue tracking
+      // Fetch accurate real-time lives saved count strictly for THIS authenticated user
       let livesSaved = 0;
       try {
         const myRescues = await getMyAcceptedRescues();
-        livesSaved = myRescues.livesSavedCount || (myRescues.rescues?.length ?? 0);
+        livesSaved = myRescues.livesSavedCount ?? myRescues.acceptedCount ?? 0;
       } catch {
         livesSaved = guardian?.total_rescues || 0;
-      }
-
-      if (livesSaved === 0) {
-        const dashboardStats = await getDashboardStats().catch(() => null);
-        if (dashboardStats && typeof dashboardStats.animalsHelped === "number") {
-          livesSaved = dashboardStats.animalsHelped;
-        } else if (guardian?.total_rescues) {
-          livesSaved = guardian.total_rescues;
-        }
       }
 
       setCurrentUser({

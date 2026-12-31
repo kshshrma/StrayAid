@@ -32,7 +32,8 @@ export async function getDashboardStats(
 
   const reports = reportsData ?? [];
 
-  // Check if current user is an authenticated Guardian
+  // Check if current user is authenticated
+  let isAuthenticated = false;
   let personalLivesSaved: number | null = null;
   let personalRescuesAccepted: number | null = null;
   let isGuardian = false;
@@ -44,6 +45,10 @@ export async function getDashboardStats(
     } = await supabase.auth.getSession();
 
     if (session?.user) {
+      isAuthenticated = true;
+      personalLivesSaved = 0;
+      personalRescuesAccepted = 0;
+
       const { data: guardian } = await supabase
         .from("guardians")
         .select("id, total_rescues")
@@ -84,6 +89,8 @@ export async function getDashboardStats(
         else if (personalLivesSaved >= 5) guardianLevel = "Lead Rescuer";
         else if (personalLivesSaved >= 1) guardianLevel = "Active Guardian";
         else guardianLevel = "Apprentice Rescuer";
+      } else {
+        guardianLevel = "New Rescuer";
       }
     }
   } catch (err) {
@@ -142,12 +149,12 @@ export async function getDashboardStats(
     return s === "accepted" || s === "enroute" || s === "rescued" || s === "completed" || s === "resolved";
   }).length;
 
-  const animalsHelped = isGuardian && personalRescuesAccepted !== null
-    ? personalRescuesAccepted
+  const animalsHelped = isAuthenticated
+    ? (personalRescuesAccepted ?? 0)
     : communityAcceptedCount;
 
-  const rescuesAccepted = isGuardian && personalRescuesAccepted !== null
-    ? personalRescuesAccepted
+  const rescuesAccepted = isAuthenticated
+    ? (personalRescuesAccepted ?? 0)
     : communityAcceptedCount;
 
   return {

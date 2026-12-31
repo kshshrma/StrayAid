@@ -65,7 +65,11 @@ export default function LivesSaved() {
         }
       }
 
-      if (currentGuardianId) {
+      if (session?.user && !currentGuardianId) {
+        // Authenticated user has not accepted any rescues yet (no guardian row)
+        setReports([]);
+        setStats({ livesSaved: 0, accepted: 0, active: 0 });
+      } else if (currentGuardianId) {
         // Fetch strictly the authenticated Guardian's own rescues
         const myData = await getMyAcceptedRescues();
         let mappedReports: Report[] = (myData.rescues || [])
