@@ -27,7 +27,6 @@ import ImmediateRescuesPage from "../pages/ImmediateRescuesPage";
 import NearbyReportsPage from "../pages/NearbyReportsPage";
 import LivesSavedPage from "../pages/LivesSavedPage";
 import LostFound from "../pages/LostFound";
-import Connect from "../pages/Connect";
 import Rewards from "../pages/Rewards";
 
 export default function AppRouter() {
@@ -90,7 +89,7 @@ export default function AppRouter() {
 
           <Route path="/lost-found" element={<ProtectedRoute><LostFound /></ProtectedRoute>} />
 
-          <Route path="/connect" element={<ProtectedRoute><Connect /></ProtectedRoute>} />
+          <Route path="/connect" element={<Navigate to="/" replace />} />
 
           <Route path="/rewards" element={<ProtectedRoute><Rewards /></ProtectedRoute>} />
 

@@ -2,7 +2,6 @@ import { NavLink } from "react-router-dom";
 import {
   Home,
   Search,
-  MessageSquare,
   Heart,
   Award,
 } from "lucide-react";
@@ -11,7 +10,6 @@ export default function BottomNav() {
   const navItems = [
     { to: "/", icon: Home, label: "Home" },
     { to: "/lost-found", icon: Search, label: "Lost & Found" },
-    { to: "/connect", icon: MessageSquare, label: "Connect" },
     { to: "/community", icon: Heart, label: "Community" },
     { to: "/rewards", icon: Award, label: "Rewards" },
   ];
