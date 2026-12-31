@@ -19,8 +19,20 @@ import {
 } from "../services/lost-found/messageApiService";
 
 export default function LostFound() {
-  const { notifications, markAsRead, activeChat, setActiveChat, markConversationNotificationsAsRead, deleteNotification } = useNotification();
+  const {
+    notifications,
+    markAsRead,
+    activeChat,
+    setActiveChat,
+    markConversationNotificationsAsRead,
+    deleteNotification,
+    isMessagesSilenced,
+    toggleMessagesSilence,
+    isLostFoundSilenced,
+    toggleLostFoundSilence,
+  } = useNotification();
   const [filter, setFilter] = useState<"all" | "lost" | "found">("all");
+  const [liveToast, setLiveToast] = useState<{ title: string; message: string; type: "message" | "report" } | null>(null);
 
   const lostFoundNotifications = notifications.filter(
     (n) => n.category === "lost_found" && !n.read
@@ -62,15 +74,8 @@ export default function LostFound() {
   const [loadingMyReports, setLoadingMyReports] = useState(false);
 
   // Notification dropdown states
-  const [isSilenced, setIsSilenced] = useState(localStorage.getItem("strayaid_lostfound_silenced") === "true");
   const [isSelectMode, setIsSelectMode] = useState(false);
   const [selectedNotifIds, setSelectedNotifIds] = useState<string[]>([]);
-
-  const toggleSilence = () => {
-    const newVal = !isSilenced;
-    setIsSilenced(newVal);
-    localStorage.setItem("strayaid_lostfound_silenced", String(newVal));
-  };
 
   const handleClearAllNotifs = () => {
     newReportNotifications.forEach((n) => {
@@ -428,37 +433,41 @@ export default function LostFound() {
     inputRef.current?.focus();
   }
 
-  // Listen for real-time updates to reports to trigger re-fetching
+  // Listen for real-time updates (INSERT, UPDATE, DELETE) to reports and Socket.IO events
   useEffect(() => {
+    const refreshFeed = () => {
+      getLostFoundPets().then((data) => {
+        if (coords) {
+          const petsWithDistance = data.map((pet) => {
+            const [latStr, lonStr] = pet.location.split(",");
+            const petLat = parseFloat(latStr.trim());
+            const petLon = parseFloat(lonStr.trim());
+            let distanceKm = 0;
+            if (!isNaN(petLat) && !isNaN(petLon)) {
+              distanceKm = calculateDistance(coords.lat, coords.lon, petLat, petLon);
+            }
+            return { ...pet, distanceKm: parseFloat(distanceKm.toFixed(2)) };
+          });
+          petsWithDistance.sort((a, b) => (a.distanceKm || 0) - (b.distanceKm || 0));
+          setPets(petsWithDistance);
+        } else {
+          data.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+          setPets(data);
+        }
+      });
+    };
+
     const channel = supabase
       .channel("realtime:reports_updates")
       .on(
         "postgres_changes",
         {
-          event: "UPDATE",
+          event: "*",
           schema: "public",
           table: "reports",
         },
         () => {
-          getLostFoundPets().then((data) => {
-            if (coords) {
-              const petsWithDistance = data.map((pet) => {
-                const [latStr, lonStr] = pet.location.split(",");
-                const petLat = parseFloat(latStr.trim());
-                const petLon = parseFloat(lonStr.trim());
-                let distanceKm = 0;
-                if (!isNaN(petLat) && !isNaN(petLon)) {
-                  distanceKm = calculateDistance(coords.lat, coords.lon, petLat, petLon);
-                }
-                return { ...pet, distanceKm: parseFloat(distanceKm.toFixed(2)) };
-              });
-              petsWithDistance.sort((a, b) => (a.distanceKm || 0) - (b.distanceKm || 0));
-              setPets(petsWithDistance);
-            } else {
-              data.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-              setPets(data);
-            }
-          });
+          refreshFeed();
         }
       )
       .subscribe();
@@ -469,13 +478,42 @@ export default function LostFound() {
         setPets((prev) => prev.filter((p) => p.id !== payload.reportId));
       }
     };
+
+    const handleNewLostFoundReport = (payload: any) => {
+      refreshFeed();
+      if (payload?.reporterId !== currentUserId && localStorage.getItem("strayaid_lostfound_silenced") !== "true") {
+        const label = payload?.name ? `${payload.name} (${payload.breed})` : payload?.breed || payload?.animal || "Animal";
+        setLiveToast({
+          title: `🐾 New ${payload?.type === "lost" ? "Lost" : "Found"} Report`,
+          message: `${label} was just posted${payload?.address ? ` near ${payload.address}` : ""}.`,
+          type: "report",
+        });
+        setTimeout(() => setLiveToast(null), 5000);
+      }
+    };
+
+    const handleNewInboxMessage = (data: any) => {
+      if (data?.message && data.message.senderId !== currentUserId && localStorage.getItem("strayaid_messages_silenced") !== "true") {
+        setLiveToast({
+          title: "✉️ New Inbox Message",
+          message: `"${data.message.content}"`,
+          type: "message",
+        });
+        setTimeout(() => setLiveToast(null), 5000);
+      }
+    };
+
     socket.on("lost_found_reunited", handleReunitedBroadcast);
+    socket.on("new_lost_found_report", handleNewLostFoundReport);
+    socket.on("secure_message_received", handleNewInboxMessage);
 
     return () => {
       channel.unsubscribe();
       socket.off("lost_found_reunited", handleReunitedBroadcast);
+      socket.off("new_lost_found_report", handleNewLostFoundReport);
+      socket.off("secure_message_received", handleNewInboxMessage);
     };
-  }, [coords]);
+  }, [coords, currentUserId]);
 
   // Fetch reports and sort
   useEffect(() => {
@@ -563,6 +601,23 @@ export default function LostFound() {
 
   return (
     <div className="min-h-screen bg-slate-50 px-4 py-6 pb-24 animate-fadeIn">
+      {/* Real-time Floating Notification Toast */}
+      {liveToast && (
+        <div className="fixed top-5 right-5 z-50 max-w-xs glass-card rounded-2xl p-3.5 border border-emerald-500/30 shadow-2xl flex items-start gap-3 animate-slideLeft">
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-black text-slate-900">{liveToast.title}</p>
+            <p className="text-[11px] font-medium text-slate-600 mt-0.5 line-clamp-2">{liveToast.message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLiveToast(null)}
+            className="text-slate-400 hover:text-slate-700 p-1 rounded-full cursor-pointer"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       <div className="mx-auto max-w-4xl space-y-6">
 
         {/* INBOX VIEW COMPONENT PANEL */}
@@ -617,6 +672,31 @@ export default function LostFound() {
                             Clear All
                           </button>
                         )}
+                      </div>
+
+                      {/* Silence Messages Toggle */}
+                      <div className="flex items-center justify-between bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                        <span className="text-[10px] font-bold text-slate-700 flex items-center gap-1.5 select-none">
+                          {isMessagesSilenced ? (
+                            <BellOff size={13} className="text-red-500 shrink-0" />
+                          ) : (
+                            <Bell size={13} className="text-emerald-600 shrink-0" />
+                          )}
+                          Silence Messages
+                        </span>
+                        <button
+                          type="button"
+                          onClick={toggleMessagesSilence}
+                          className={`w-9 h-5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${
+                            isMessagesSilenced ? "bg-red-500" : "bg-slate-200"
+                          }`}
+                        >
+                          <div
+                            className={`bg-white w-4 h-4 rounded-full shadow-sm transform transition-transform duration-200 ${
+                              isMessagesSilenced ? "translate-x-4" : "translate-x-0"
+                            }`}
+                          />
+                        </button>
                       </div>
 
                       <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
@@ -1069,10 +1149,10 @@ export default function LostFound() {
                   {/* Actions Bar */}
                   <div className="flex flex-col gap-2 pt-0.5">
 
-                    {/* Silence Toggle Switch */}
+                    {/* Silence Lost/Found Alerts Toggle */}
                     <div className="flex items-center justify-between bg-slate-50 p-2.5 rounded-2xl border border-slate-100">
                       <span className="text-[10px] font-bold text-slate-650 flex items-center gap-1.5 select-none">
-                        {isSilenced ? (
+                        {isLostFoundSilenced ? (
                           <BellOff size={13} className="text-red-500 shrink-0" />
                         ) : (
                           <Bell size={13} className="text-green-600 shrink-0 animate-pulse" />
@@ -1080,12 +1160,36 @@ export default function LostFound() {
                         Silence Lost/Found Alerts
                       </span>
                       <button
-                        onClick={toggleSilence}
-                        className={`w-9 h-5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${isSilenced ? "bg-red-500" : "bg-slate-200"
+                        type="button"
+                        onClick={toggleLostFoundSilence}
+                        className={`w-9 h-5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${isLostFoundSilenced ? "bg-red-500" : "bg-slate-200"
                           }`}
                       >
                         <div
-                          className={`bg-white w-4 h-4 rounded-full shadow-sm transform transition-transform duration-200 ${isSilenced ? "translate-x-4" : "translate-x-0"
+                          className={`bg-white w-4 h-4 rounded-full shadow-sm transform transition-transform duration-200 ${isLostFoundSilenced ? "translate-x-4" : "translate-x-0"
+                            }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Silence Messages Toggle */}
+                    <div className="flex items-center justify-between bg-slate-50 p-2.5 rounded-2xl border border-slate-100">
+                      <span className="text-[10px] font-bold text-slate-650 flex items-center gap-1.5 select-none">
+                        {isMessagesSilenced ? (
+                          <BellOff size={13} className="text-red-500 shrink-0" />
+                        ) : (
+                          <Bell size={13} className="text-blue-600 shrink-0 animate-pulse" />
+                        )}
+                        Silence Messages
+                      </span>
+                      <button
+                        type="button"
+                        onClick={toggleMessagesSilence}
+                        className={`w-9 h-5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${isMessagesSilenced ? "bg-red-500" : "bg-slate-200"
+                          }`}
+                      >
+                        <div
+                          className={`bg-white w-4 h-4 rounded-full shadow-sm transform transition-transform duration-200 ${isMessagesSilenced ? "translate-x-4" : "translate-x-0"
                             }`}
                         />
                       </button>
